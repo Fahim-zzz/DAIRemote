@@ -7,6 +7,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.dairemote_app.HostSearchCallback
 import com.example.dairemote_app.utils.ConnectionManager
+import com.example.dairemote_app.utils.HostDiscovery
 import com.example.dairemote_app.utils.HostResponseParser
 import com.example.dairemote_app.utils.SharedPrefsHelper
 import kotlinx.coroutines.Dispatchers
@@ -19,6 +20,9 @@ class ConnectionViewModel : ViewModel() {
     val connectionState: LiveData<Boolean> = _connectionState
 
     var connectionManager: ConnectionManager? = null
+
+    private val _reconnecting = MutableLiveData<Boolean>()
+    val reconnecting: LiveData<Boolean> = _reconnecting
 
     private val _displayProfiles = MutableLiveData<Result<List<String>>>()
     val displayProfiles: LiveData<Result<List<String>>> = _displayProfiles
@@ -39,6 +43,11 @@ class ConnectionViewModel : ViewModel() {
         _connectionState.value = isConnected
     }
 
+    // postValue, because these are called from background threads too
+    fun markConnected() = _connectionState.postValue(true)
+
+    fun setReconnecting(active: Boolean) = _reconnecting.postValue(active)
+
     fun getSavedHost(context: Context): String? {
         return SharedPrefsHelper(context).getLastConnectedHost()
     }
@@ -56,7 +65,8 @@ class ConnectionViewModel : ViewModel() {
             } catch (e: Exception) {
                 false
             }
-            if (!sentSuccessfully) {
+            // Input made while reconnecting is dropped, not treated as a lost connection
+            if (!sentSuccessfully && _reconnecting.value != true) {
                 withContext(Dispatchers.Main) {
                     updateConnectionState(false)
                 }
@@ -67,10 +77,13 @@ class ConnectionViewModel : ViewModel() {
 
     suspend fun tryReconnect(): Boolean = withContext(Dispatchers.IO) {
         val manager = connectionManager ?: return@withContext false
+        setReconnecting(true)
         try {
-            manager.initializeConnection()
+            manager.reconnect()
         } catch (e: Exception) {
             false
+        } finally {
+            setReconnecting(false)
         }
     }
 
@@ -80,7 +93,7 @@ class ConnectionViewModel : ViewModel() {
 
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                ConnectionManager.hostSearchInBackground(object : HostSearchCallback {
+                HostDiscovery.search(message, object : HostSearchCallback {
                     override fun onHostFound(serverIps: List<String>) {
                         result.postValue(HostSearchResult.Success(serverIps.distinct()))
                     }
@@ -88,7 +101,7 @@ class ConnectionViewModel : ViewModel() {
                     override fun onError(error: String) {
                         result.postValue(HostSearchResult.Error(error))
                     }
-                }, message)
+                })
             }
         }
 

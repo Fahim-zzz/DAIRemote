@@ -30,7 +30,6 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.lifecycle.ViewModelProvider
-import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import com.example.dairemote_app.R
@@ -41,14 +40,12 @@ import com.example.dairemote_app.utils.ConnectionMonitor
 import com.example.dairemote_app.utils.DisplayProfilesRecyclerAdapter
 import com.example.dairemote_app.utils.Haptics
 import com.example.dairemote_app.utils.KeyboardToolbar
+import com.example.dairemote_app.utils.ReconnectingIndicator
 import com.example.dairemote_app.utils.SharedPrefsHelper
 import com.example.dairemote_app.utils.TouchpadController
 import com.example.dairemote_app.utils.handleBackPress
 import com.example.dairemote_app.utils.returnToMain
 import com.example.dairemote_app.viewmodels.ConnectionViewModel
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.net.SocketException
 
 class InteractionFragment : Fragment() {
@@ -83,15 +80,11 @@ class InteractionFragment : Fragment() {
     private lateinit var displayProfilesRecyclerAdapter: DisplayProfilesRecyclerAdapter
     private var displayListVisible = false
 
-    private var stopTimestamp: Long = 0
-
+    // Backgrounding only pauses the heartbeat. On return, the heartbeat finds out
+    // whether the host kept the session, and reconnects silently if it did not.
     private val appLifecycleObserver = object : DefaultLifecycleObserver {
         override fun onStop(owner: LifecycleOwner) {
-            // Fires ONLY when the entire app goes to the background
-            viewModel.updateConnectionState(false)
-            viewModel.connectionManager?.shutdown()
-
-            stopTimestamp = System.currentTimeMillis()
+            connectionMonitor?.shutDownHeartbeat()
         }
     }
 
@@ -178,6 +171,9 @@ class InteractionFragment : Fragment() {
         setupDisplayControls()
         setupManualDisconnect()
 
+        val indicator = ReconnectingIndicator(binding.touchpadFrame)
+        viewModel.reconnecting.observe(viewLifecycleOwner) { indicator.show(it) }
+
         viewModel.connectionState.observe(viewLifecycleOwner) { isConnected ->
             if (!isConnected) {
                 notifyUser("Connection lost")
@@ -200,7 +196,9 @@ class InteractionFragment : Fragment() {
         handleBackPress {
             when {
                 audioListVisible -> setAudioListVisible(false)
-                binding.audioControlPanel.isVisible -> binding.audioControlPanel.visibility = View.GONE
+                binding.audioControlPanel.isVisible -> binding.audioControlPanel.visibility =
+                    View.GONE
+
                 displayListVisible -> hideDisplayProfilesList()
                 else -> returnToMain()
             }
@@ -239,7 +237,8 @@ class InteractionFragment : Fragment() {
     }
 
     private fun showMuteState(muted: Boolean) {
-        val color = ContextCompat.getColor(requireContext(), if (muted) R.color.black else R.color.grey)
+        val color =
+            ContextCompat.getColor(requireContext(), if (muted) R.color.black else R.color.grey)
         binding.audioTogglemuteButton.setColorFilter(color)
         binding.audioSliderVolume.setTextColor(color)
     }
@@ -440,13 +439,13 @@ class InteractionFragment : Fragment() {
             connectionLossHandler()
         }
 
+        // Stays on this page while the desktop restarts
         binding.disconnectHost.setOnLongClickListener {
             if (viewModel.connectionManager?.getConnectionEstablished() == true) {
-                messageHost("RestartApplication")
                 haptics.tick()
+                notifyUser("Restarting Host Application")
+                connectionMonitor?.restartHost()
             }
-            notifyUser("Restarting Host Application")
-            connectionLossHandler()
             true
         }
     }
@@ -496,6 +495,7 @@ class InteractionFragment : Fragment() {
         viewModel.audioState.removeObservers(viewLifecycleOwner)
         viewModel.displayProfiles.removeObservers(viewLifecycleOwner)
         viewModel.connectionState.removeObservers(viewLifecycleOwner)
+        viewModel.reconnecting.removeObservers(viewLifecycleOwner)
 
         _binding = null
     }
@@ -593,28 +593,7 @@ class InteractionFragment : Fragment() {
 
     override fun onStart() {
         super.onStart()
-        val timeInBackground =
-            if (stopTimestamp > 0) System.currentTimeMillis() - stopTimestamp else 0
-        val timeoutThresholdMs =
-            20_000L // 20 seconds threshold (desktop host timeout is 30 seconds)
-
-        if (stopTimestamp > 0 && timeInBackground > timeoutThresholdMs) {
-            // App was backgrounded for extended period, connection may have timed out on host.
-            // Attempt a background reconnect check before starting normal heartbeat monitoring.
-            viewLifecycleOwner.lifecycleScope.launch(Dispatchers.IO) {
-                val reconnected = viewModel.tryReconnect()
-                withContext(Dispatchers.Main) {
-                    if (reconnected) {
-                        setupConnectionMonitoring(250)
-                    } else {
-                        notifyUser("Connection timed out")
-                        connectionLossHandler()
-                    }
-                }
-            }
-        } else {
-            setupConnectionMonitoring(250)
-        }
+        setupConnectionMonitoring(250)
     }
 
     private fun setAudioListVisible(visible: Boolean) {

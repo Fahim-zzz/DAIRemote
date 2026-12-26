@@ -37,7 +37,7 @@ class SettingsFragment : Fragment() {
         private const val DEFAULT_HEARTBEAT_INTERVAL = 5000L
         private const val DEFAULT_HEARTBEAT_TIMEOUT = 1000
         private const val DEFAULT_MAX_MISSED_HEARTBEATS = 3
-        private const val DEFAULT_AUTO_CONNECT = false
+        private const val DEFAULT_AUTO_CONNECT = true
     }
 
     override fun onCreateView(

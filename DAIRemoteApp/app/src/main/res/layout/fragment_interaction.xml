@@ -456,12 +456,12 @@
     <!--    Shortcuts UI    -->
     <GridLayout
         android:id="@+id/InteractionShortcuts"
-        android:layerType="hardware"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
         android:background="#222324"
         android:columnCount="4"
+        android:layerType="hardware"
         app:layout_constraintBottom_toBottomOf="parent"
         app:layout_constraintEnd_toEndOf="parent"
         app:layout_constraintStart_toStartOf="parent"

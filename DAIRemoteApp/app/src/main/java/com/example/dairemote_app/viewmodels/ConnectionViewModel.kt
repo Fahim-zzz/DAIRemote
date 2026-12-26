@@ -158,7 +158,6 @@ class ConnectionViewModel : ViewModel() {
 
     // Cleanup
     override fun onCleared() {
-        super.onCleared()
         connectionManager?.shutdown()
         updateConnectionState(false)
     }
